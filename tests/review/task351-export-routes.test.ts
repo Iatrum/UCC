@@ -38,12 +38,12 @@ mock.module('@/lib/server/medplum-auth', () => ({
 mock.module('@/lib/fhir/consultation-service', () => ({ getConsultationFromMedplum: async () => ({ id: 'enc-a', patientId, diagnosis: 'Fake diagnosis', prescriptions: [], procedures: [], date: new Date('2030-01-01') }) }));
 mock.module('@/lib/fhir/patient-service', () => ({ getPatientFromMedplum: async () => ({ fullName: 'Fake' }) }));
 mock.module('@/lib/server/logging', () => ({ writeServerAuditLog: async () => {} }));
-mock.module('@/lib/firebase-admin', () => ({ adminDb: {
+mock.module('@/lib/firebase-admin', () => ({ getAdminFirestore: async () => ({
   collection: () => ({ where: (...args: any[]) => {
     queries.push({ firebase: args });
     return { get: async () => ({ forEach: (cb: any) => docs.forEach(data => cb({ id: 'fake-source', data: () => data })) }) };
   } }),
-} }));
+}) }));
 const { POST: graphExport } = await import('../../app/(routes)/api/fhir/export/route');
 const { POST: bulkExport } = await import('../../app/api/export-to-medplum/route');
 const request = (body: any, token = 'fake-review-secret') => new NextRequest('http://localhost/api/fake', {
