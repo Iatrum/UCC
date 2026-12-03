@@ -1,7 +1,7 @@
 import { withRegistrationTag } from '@/lib/fhir/patient-registration';
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash, timingSafeEqual } from 'crypto';
-import { adminDb } from '@/lib/firebase-admin';
+import { logFirebaseError } from '@/lib/server/firebase-errors';
 import { getAdminMedplum } from '@/lib/server/medplum-auth';
 import { makeClinicStamper } from '@/lib/fhir/write-containment';
 
@@ -73,7 +73,15 @@ export async function POST(request: NextRequest) {
     const { stamp, isOwn, patientSearch } = clinic;
 
     // Fetch only this clinic's consultations (documents without a clinicId are never exported).
-    const consultationsSnapshot = await adminDb.collection('consultations').where('clinicId', '==', clinicId).get();
+    let consultationsSnapshot;
+    try {
+      const { getAdminFirestore } = await import('@/lib/firebase-admin');
+      const db = await getAdminFirestore();
+      consultationsSnapshot = await db.collection('consultations').where('clinicId', '==', clinicId).get();
+    } catch (error) {
+      logFirebaseError('[POST /api/export-to-medplum] Firestore read failed', error);
+      return NextResponse.json({ success: false, error: 'Unable to read Firebase consultations.' }, { status: 500 });
+    }
     const consultations: ConsultationData[] = [];
 
     consultationsSnapshot.forEach((doc) => {

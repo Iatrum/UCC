@@ -60,5 +60,8 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Initialize Firebase Storage with Vercel module loading
+        run: node --no-experimental-require-module tests/runtime/firebase-storage-init.mjs
+
       - name: Build
         run: bun run build:ci

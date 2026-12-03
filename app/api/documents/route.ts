@@ -3,6 +3,7 @@ import { createPatientDocument, deletePatientDocument, listPatientDocuments, upd
 import { assertStoredResourceInClinic } from '@/lib/fhir/write-containment';
 import { getPatientFromMedplum } from '@/lib/fhir/patient-service';
 import { getCurrentProfile, requireClinicAuth } from '@/lib/server/medplum-auth';
+import { logFirebaseError } from '@/lib/server/firebase-errors';
 import { handleRouteError } from '@/lib/server/route-helpers';
 import { isSafeFhirId } from '@/lib/server/clinic-id';
 import { STORAGE_PATH_EXTENSION_URL } from '@/lib/fhir/structure-definitions';
@@ -82,9 +83,11 @@ export async function POST(request: NextRequest) {
 
       const bucket = await import('@/lib/firebase-admin')
         .then(({ getAdminStorageBucket }) => getAdminStorageBucket())
-        .catch(() => null);
+        .catch((error: unknown) => {
+          logFirebaseError('[POST /api/documents] Firebase Storage initialization failed', error);
+          return null;
+        });
       if (!bucket) {
-        console.warn('[POST /api/documents] Firebase Storage initialization failed');
         return NextResponse.json({ error: 'File uploads are temporarily unavailable.' }, { status: 503 });
       }
       const documents = [];
@@ -99,15 +102,20 @@ export async function POST(request: NextRequest) {
         const buffer = Buffer.from(await file.arrayBuffer());
         const bucketFile = bucket.file(storagePath);
 
-        await bucketFile.save(buffer, {
-          contentType: file.type,
-          resumable: false,
-          metadata: {
+        try {
+          await bucketFile.save(buffer, {
+            contentType: file.type,
+            resumable: false,
             metadata: {
-              firebaseStorageDownloadTokens: token,
+              metadata: {
+                firebaseStorageDownloadTokens: token,
+              },
             },
-          },
-        });
+          });
+        } catch (error) {
+          logFirebaseError('[POST /api/documents] Firebase Storage upload failed', error);
+          return NextResponse.json({ error: 'Unable to upload file.' }, { status: 500 });
+        }
 
         const url = storageDownloadUrl(bucket.name, storagePath, token);
         const id = await createPatientDocument(medplum, {
@@ -223,8 +231,8 @@ export async function DELETE(request: NextRequest) {
       try {
         const { getAdminStorageBucket } = await import('@/lib/firebase-admin');
         await getAdminStorageBucket().file(storagePath).delete({ ignoreNotFound: true });
-      } catch {
-        console.warn('Failed to delete Firebase Storage object for document; removing DocumentReference anyway.');
+      } catch (error) {
+        logFirebaseError('[DELETE /api/documents] Firebase Storage cleanup failed', error);
       }
     }
 
