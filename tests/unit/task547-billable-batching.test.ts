@@ -82,6 +82,16 @@ describe("getConsultationsWithDetails batching (Task 547)", () => {
     expect(out.find((c) => c.id === "e-2")?.diagnosis).toBe("Dx 2");
   });
 
+  it("excludes archived unbilled visits and keeps active and legacy patient visits", async () => {
+    const resources = build(3);
+    resources.find((resource) => resource.id === "p-0").active = false;
+    resources.find((resource) => resource.id === "p-1").active = true;
+    const { client } = fake(resources);
+
+    const consultations = await getConsultationsWithDetails(["meds_and_bills"], client, "clinic-a");
+    expect(consultations.map((row) => row.id).sort()).toEqual(["e-1", "e-2"]);
+  });
+
   it("returns an empty list when the scoped billing search succeeds with no matches", async () => {
     const { client } = fake(build(0));
     const consultations = await getConsultationsWithDetails(["meds_and_bills"], client, "clinic-a", { throwOnError: true });

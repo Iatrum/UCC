@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { MedplumClient } from '@medplum/core';
 import type { Encounter } from '@medplum/fhirtypes';
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LabOrderForm } from '../../components/labs/lab-order-form';
@@ -127,6 +128,13 @@ test('ordinary lab order form labels the order as laboratory testing', () => {
   const html = renderToStaticMarkup(createElement(LabOrderForm, { patientId: 'fake-patient' }));
   expect(html).toContain('Select laboratory tests and specify the order priority.');
   expect(html).not.toContain('Point-of-Care Testing');
+});
+
+test('Place Order is disabled with no tests and has no empty-selection toast', () => {
+  const html = renderToStaticMarkup(createElement(LabOrderForm, { patientId: 'fake-patient' }));
+  expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Place Order \(0 tests\)<\/button>/);
+  const source = readFileSync(new URL('../../components/labs/lab-order-form.tsx', import.meta.url), 'utf8');
+  expect(source).not.toContain('Please select at least one test');
 });
 
 describe('lab subscription polling', () => {

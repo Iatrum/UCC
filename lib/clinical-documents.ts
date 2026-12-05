@@ -158,6 +158,8 @@ function isVoidTransition(existing: Record<string, unknown>, incoming: Record<st
   return sameJson(rest, existingRest);
 }
 
+export const SIGNED_DOCUMENT_LOCKED = "SIGNED_DOCUMENT_LOCKED";
+
 /**
  * A signed MC / Time Chit / referral is a legal record: a Procedure replacement
  * may keep it unchanged, add new documents (reissue), or flip an existing one to

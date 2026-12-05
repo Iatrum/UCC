@@ -55,11 +55,6 @@ export function LabOrderForm({ patientId, encounterId, onOrderPlaced }: LabOrder
   };
 
   const handleSubmit = async () => {
-    if (selectedTests.size === 0) {
-      toast.error('Please select at least one test');
-      return;
-    }
-
     setIsSubmitting(true);
 
     try {
