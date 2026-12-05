@@ -21,6 +21,7 @@ import {
   DEFAULT_MC_TEMPLATE,
   DEFAULT_REFERRAL_TEMPLATE,
   fillPreviewData,
+  hasMcPatientPlaceholder,
 } from "@/lib/document-templates";
 import { withPrintCss } from "@/lib/document-render";
 import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
@@ -92,6 +93,11 @@ function TemplatePanel({ type, html, onChange, onSave, onReset, isSaving }: Temp
         <p className="mt-1.5 px-1 text-xs text-muted-foreground">
           Keep every {"{{placeholder}}"} exactly as written (including the double braces), or the printed document will show blanks or raw text.
         </p>
+        {type === "mc" && !hasMcPatientPlaceholder(html) && (
+          <p role="status" className="mt-1.5 px-1 text-sm font-medium">
+            This template will print without patient details. Add {"{{patientName}}"}, {"{{patientNric}}"}, or {"{{patientDob}}"} to include them.
+          </p>
+        )}
         {showVars && (
           <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-md border bg-muted/40 px-3 py-2">
             {vars.map((v) => (

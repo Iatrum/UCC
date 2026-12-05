@@ -1,3 +1,5 @@
+import { handleRouteError } from "../../lib/server/route-helpers";
+import { treatmentSignError } from "../../lib/orders/treatment-sign-error";
 import { describe, expect, it, mock } from "bun:test";
 import { OperationOutcomeError, notFound, type MedplumClient } from "@medplum/core";
 
@@ -220,4 +222,31 @@ it('Task 351 triage persists own-clinic complaint and vitals with clinic identif
   await saveTriageEncounter('p-a', { triageLevel: 3, chiefComplaint: 'Fake complaint', vitalSigns: { temperature: 37 } } as any, m, 'clinic-a');
   expect(created.map(r => r.resourceType)).toEqual(['Encounter', 'Observation', 'Observation']);
   for (const r of created) expect(r.identifier).toContainEqual({ system: 'clinic', value: 'clinic-a' });
+});
+
+it("signed MC replacement still returns 409 with actionable Treatment Sign feedback and zero writes", async () => {
+  fresh();
+  const signedMc = { note: [{ text: JSON.stringify({ kind: "mc", status: "completed", mcDays: "1" }) }] };
+  const client = {
+    ...fake,
+    async searchResources(type: string, query: unknown, options: unknown) {
+      return type === "Procedure" ? [signedMc] : fake.searchResources(type, query, options);
+    },
+  } as MedplumClient;
+  const error = await reject(updateConsultationInMedplum("enc-a", { procedures: [] }, "clinic-a", client));
+  const response = handleRouteError(error);
+  expect(response.status).toBe(409);
+  const payload = await response.json();
+  expect(payload.code).toBe("SIGNED_DOCUMENT_LOCKED");
+  expect(treatmentSignError(response.status, payload)).toEqual({
+    title: "Signed documents are locked",
+    description: "Signed documents cannot be edited or deleted. Void the document and issue a new one.",
+  });
+  expect(created).toHaveLength(0);
+});
+
+it("Treatment Sign handles an unreadable error response without masking a readable API message", () => {
+  expect(treatmentSignError(500, null).description).toBe("Failed to save treatment. Try again.");
+  expect(treatmentSignError(409, { error: "Refresh the visit and try again." }).description)
+    .toBe("Refresh the visit and try again.");
 });

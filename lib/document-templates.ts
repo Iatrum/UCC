@@ -196,6 +196,10 @@ export const DEFAULT_REFERRAL_TEMPLATE = `<!DOCTYPE html>
 </body>
 </html>`;
 
+export function hasMcPatientPlaceholder(html: string): boolean {
+  return /\{\{patient(?:Name|Nric|Dob|Age)\}\}/.test(html);
+}
+
 export function fillPreviewData(html: string): string {
   const today = formatClinicDate(new Date());
 
