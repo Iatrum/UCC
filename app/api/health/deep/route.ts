@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { env } from '@/lib/env';
+import { logFirebaseError } from '@/lib/server/firebase-errors';
 
 /**
  * GET /api/health/deep
  *
  * Readiness-style health check. Unlike /api/health, this verifies
- * connectivity to Medplum and reports key deployment assumptions.
+ * connectivity to Medplum and initializes the configured Firebase Storage bucket.
  */
 export async function GET() {
   const checks: Record<string, string> = {};
@@ -28,6 +29,19 @@ export async function GET() {
   } catch (error) {
     checks.medplum_connectivity = 'unreachable';
     healthy = false;
+  }
+
+  checks.firebase_storage = 'unconfigured';
+  if (process.env.FIREBASE_STORAGE_BUCKET || process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET) {
+    try {
+      const { getAdminStorageBucket } = await import('@/lib/firebase-admin');
+      getAdminStorageBucket();
+      checks.firebase_storage = 'ok';
+    } catch (error) {
+      logFirebaseError('[GET /api/health/deep] Firebase Storage initialization failed', error);
+      checks.firebase_storage = 'failed';
+      healthy = false;
+    }
   }
 
   if (!env.MEDPLUM_BASE_URL || !env.NEXT_PUBLIC_BASE_DOMAIN) {

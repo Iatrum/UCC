@@ -92,15 +92,17 @@ test('read endpoints respond without 5xx (smoke)', async ({ request, baseURL }, 
   const target = new URL(baseURL!);
   const local = (process.env.UCC_GATE_TARGET || 'local') === 'local'
     && target.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(target.hostname);
+  const readinessBody = await readiness.json();
+  expect(['ok', 'unconfigured'], 'Firebase Storage readiness').toContain(readinessBody.checks.firebase_storage);
   if (local && readiness.status() === 503) {
     // A local build may omit the deployment domain. A Medplum outage must still fail.
-    expect(await readiness.json()).toMatchObject({
+    expect(readinessBody).toMatchObject({
       status: 'degraded',
       checks: { base_domain: 'missing', medplum_base_url: 'ok', medplum_connectivity: 'ok' },
     });
     testInfo.annotations.push({ type: 'local readiness', description: 'Deployment domain unset, Medplum reachable' });
   } else {
     expect(readiness.status(), 'Deep health readiness').toBe(200);
-    expect(await readiness.json()).toMatchObject({ status: 'ok', checks: { medplum_connectivity: 'ok' } });
+    expect(readinessBody).toMatchObject({ status: 'ok', checks: { medplum_connectivity: 'ok' } });
   }
 });
