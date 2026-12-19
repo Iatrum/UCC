@@ -324,7 +324,7 @@ export async function getConsultationsWithDetails(
         if (!patientId) return null;
 
         const patient = patientsById.get(patientId);
-        if (!patient) return null;
+        if (!patient || patient.active === false) return null;
 
         const patientConsultations = byPatient.get(patientId) ?? [];
         const clinicalConsultation =

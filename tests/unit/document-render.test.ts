@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { addClinicDays, clinicToday, formatClinicDate, mcDaysLabel, mcEndDate, toClinicDate } from '../../lib/clinic-dates';
 import { calcAge, renderDocumentHtml, withPrintCss } from '../../lib/document-render';
-import { DEFAULT_MC_TEMPLATE, DEFAULT_REFERRAL_TEMPLATE, DEFAULT_TIME_CHIT_TEMPLATE } from '../../lib/document-templates';
+import { DEFAULT_MC_TEMPLATE, DEFAULT_REFERRAL_TEMPLATE, DEFAULT_TIME_CHIT_TEMPLATE, hasMcPatientPlaceholder } from '../../lib/document-templates';
 import { signedDocumentKind, signedDocumentMutationError } from '../../lib/clinical-documents';
 
 const org = { name: 'Fake Clinic', address: '1 Jalan Fake', phone: '03-0000', logoUrl: 'https://example.test/logo.png' };
@@ -50,6 +50,17 @@ describe('renderDocumentHtml: MC', () => {
     expect(html).toContain('11 Nov 2026');
     expect(html).toContain('(2 days)');
     expect(html).not.toMatch(/\{\{\w+\}\}/);
+  });
+  test('the MC editor detects missing patient placeholders and the default renders patient identity', () => {
+    expect(hasMcPatientPlaceholder('<p>QA MC template</p>')).toBe(false);
+    expect(hasMcPatientPlaceholder('<p>{{doctorName}} {{patientname}}</p>')).toBe(false);
+    expect(hasMcPatientPlaceholder('<p>{{patientNric}}</p>')).toBe(true);
+    expect(hasMcPatientPlaceholder(DEFAULT_MC_TEMPLATE)).toBe(true);
+    for (const placeholder of ['patientName', 'patientNric', 'patientDob']) {
+      expect(DEFAULT_MC_TEMPLATE).toContain(`{{${placeholder}}}`);
+    }
+    const html = renderDocumentHtml({ kind: 'mc', template: DEFAULT_MC_TEMPLATE, details, ...base });
+    for (const value of [patient.fullName, patient.nric, '05 Mar 1990']) expect(html).toContain(value);
   });
   test('diagnosis hidden unless opted in', () => {
     expect(renderDocumentHtml({ kind: 'mc', template: DEFAULT_MC_TEMPLATE, details, ...base })).not.toContain('Secret Dx');

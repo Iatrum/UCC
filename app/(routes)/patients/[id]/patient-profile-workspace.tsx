@@ -26,6 +26,7 @@ import { DiagnosisSearch } from "@/components/diagnosis-search";
 import { getMedications } from "@/lib/inventory";
 import { getProcedures } from "@/lib/procedures";
 import { formatPrescriptionLine } from "@/lib/prescriptions";
+import { treatmentSignError } from "@/lib/orders/treatment-sign-error";
 import { buildSignedDocumentNote } from "@/lib/orders/signed-document-note";
 import { getClinicalCatalog } from "@/lib/clinical-catalog";
 import {
@@ -609,7 +610,8 @@ export default function PatientProfileWorkspace({
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data?.success) {
-        throw new Error(data?.error || "Failed to save treatment");
+        toast({ ...treatmentSignError(response.status, data), variant: "destructive" });
+        return;
       }
 
       const consultationId = treatmentConsultation.id;

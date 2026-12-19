@@ -4,7 +4,7 @@ import { ForbiddenError } from '@/lib/server/route-helpers';
 import { assertTimeChitMutationAllowed } from './time-chit-guard';
 import { isTimeChitProcedure } from '@/lib/time-chit';
 import { orderProcedureStatus } from '@/lib/fhir/order-procedure-status';
-import { isSignedDocumentNote, signedDocumentMutationError } from '@/lib/clinical-documents';
+import { isSignedDocumentNote, signedDocumentMutationError, SIGNED_DOCUMENT_LOCKED } from '@/lib/clinical-documents';
 import { auditSignedDocument } from './signed-document-audit';
 import { ConflictError, NotFoundError } from '@/lib/server/route-helpers';
 import { getActiveTriageEncounter, updateQueueStatusForPatient } from './triage-service';
@@ -1032,7 +1032,7 @@ export async function updateConsultationInMedplum(
     await assertTimeChitMutationAllowed(updates.procedures, procedures.map(p => ({ notes: p.note?.[0]?.text })), clinicId);
     // Signed MC / Time Chit / referral are legal records: only void (record kept) or reissue, never edit/delete.
     const signedError = signedDocumentMutationError(procedures.map(p => ({ notes: p.note?.[0]?.text })), updates.procedures as any[]);
-    if (signedError) throw new ConflictError(signedError);
+    if (signedError) throw new ConflictError(signedError, { code: SIGNED_DOCUMENT_LOCKED });
     const hasTimeChit = (updates.procedures as any[]).some(isTimeChitProcedure);
     if (hasTimeChit || (updates.procedures as any[]).some(p => isSignedDocumentNote(p.notes))) {
       clinicTenant = await resolveClinicTenant(client, clinicId ?? undefined);
