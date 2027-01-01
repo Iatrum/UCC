@@ -24,6 +24,7 @@ import {
 import { useToast } from "@/components/ui/use-toast";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 import { PatientApiError } from "@/lib/fhir/patient-client";
+import { diffAllergies } from "@/lib/patients/allergy-edit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -89,6 +90,13 @@ export default function EditPatientForm({ patient }: Props) {
     try {
       setDuplicateConflict(null);
       form.clearErrors("nric");
+      const recorded = patient.medicalHistory?.allergies;
+      const allergies = diffAllergies(
+        Array.isArray(recorded) ? recorded : recorded ? [recorded] : [],
+        data.medicalHistory?.allergies
+      );
+      const contact = data.emergencyContact;
+      const hasContact = Boolean(contact?.name || contact?.relationship || contact?.phone);
       const res = await fetch('/api/patients', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -102,18 +110,15 @@ export default function EditPatientForm({ patient }: Props) {
           phone: data.phone,
           address: data.address || "",
           postalCode: data.postalCode || undefined,
-          emergencyContact: (data.emergencyContact?.name || data.emergencyContact?.phone)
+          emergencyContact: hasContact
             ? {
-                name: data.emergencyContact.name || "",
-                relationship: data.emergencyContact.relationship || "",
-                phone: data.emergencyContact.phone || "",
+                name: contact?.name || "",
+                relationship: contact?.relationship || "",
+                phone: contact?.phone || "",
               }
-            : undefined,
-          medicalHistory: {
-            allergies: data.medicalHistory?.allergies?.split(',').map((s) => s.trim()).filter(Boolean) ?? [],
-            conditions: patient.medicalHistory?.conditions ?? [],
-            medications: patient.medicalHistory?.medications ?? [],
-          },
+            : patient.emergencyContact ? null : undefined,
+          medicalHistory: { allergies: allergies.added },
+          removedAllergies: allergies.removed,
         }),
       });
 

@@ -1,3 +1,4 @@
+import { CLINIC_DATE_ZONE } from "@/lib/clinic-dates";
 import type { MedplumClient } from "@medplum/core";
 import type { Appointment, Communication, Extension, Organization, Patient } from "@medplum/fhirtypes";
 import { env } from "@/lib/env";
@@ -146,6 +147,7 @@ export function buildAppointmentReminderMessage(input: {
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
+        timeZone: CLINIC_DATE_ZONE, // the server runs in UTC
       });
   const clinicSuffix = input.clinicName?.trim() ? ` at ${input.clinicName.trim()}` : "";
   return renderFollowUpTemplate(input.template || DEFAULT_APPOINTMENT_TEMPLATE, {

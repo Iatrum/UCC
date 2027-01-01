@@ -214,7 +214,7 @@ export async function getCurrentProfile(req?: NextRequest): Promise<ProfileResou
   return profileFor(medplum);
 }
 
-async function isPlatformAdmin(medplum: MedplumClient): Promise<boolean> {
+export async function isPlatformAdmin(medplum: MedplumClient): Promise<boolean> {
   try {
     return (await loadMe(medplum)).admin;
   } catch {

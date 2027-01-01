@@ -17,6 +17,7 @@ import { QueueStatus, TriageData, VitalSigns } from '../types';
 import { TRIAGE_EXTENSION_URL } from './structure-definitions';
 import { createProvenanceForResource } from './provenance-service';
 import { validateAndCreate } from './fhir-helpers';
+import { allergyKey } from '@/lib/patients/allergy-edit';
 import { ConflictError, NotFoundError } from '@/lib/server/route-helpers';
 import {
   CLINIC_IDENTIFIER_SYSTEM,
@@ -74,6 +75,7 @@ export interface SavedPatient extends PatientData {
   performedBy?: string;
 }
 
+const ALLERGY_CLINICAL_SYSTEM = 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical';
 const DUPLICATE_NRIC_CODE = 'DUPLICATE_NRIC';
 // Must match TRIAGE_ENCOUNTER_EXTENSION_URL in triage-service.ts (cannot import — circular dep)
 const TRIAGE_ENCOUNTER_EXTENSION_URL = 'https://ucc.emr/triage-encounter';
@@ -438,35 +440,7 @@ export async function savePatientToMedplum(
     for (const allergy of patientData.medicalHistory.allergies) {
       if (!allergy.trim()) continue;
 
-      const allergyResource = await validateAndCreate<AllergyIntolerance>(client, withClinicIdentifier<AllergyIntolerance>({
-        resourceType: 'AllergyIntolerance',
-        patient: { reference: `Patient/${savedPatient.id}` },
-        code: { text: allergy.trim() },
-        clinicalStatus: {
-          coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }],
-        },
-        verificationStatus: {
-          coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification', code: 'confirmed' }],
-        },
-      }, clinicId));
-      await assignResourceToClinicTenant(client, 'AllergyIntolerance', allergyResource, clinicTenant);
-
-      // Create Provenance for audit trail (non-blocking)
-      if (allergyResource.id) {
-        try {
-          await createProvenanceForResource(
-            client,
-            'AllergyIntolerance',
-            allergyResource.id,
-            undefined,
-            clinicId,
-            'CREATE',
-            clinicTenant ? [{ reference: clinicTenant.accountReference }] : undefined
-          );
-        } catch (error) {
-          console.warn(`⚠️  Failed to create Provenance for AllergyIntolerance (non-blocking):`, error);
-        }
-      }
+      await createPatientAllergy(client, savedPatient.id!, allergy, clinicId, clinicTenant);
     }
     console.log(`✅ Saved ${patientData.medicalHistory.allergies.length} allergies`);
   }
@@ -547,28 +521,122 @@ export async function savePatientToMedplumWithAdmin(
   return savePatientToMedplum(patientData, clinicId, await getAdminMedplum());
 }
 
+/** One active AllergyIntolerance owned by the clinic, with a non-blocking Provenance audit. */
+async function createPatientAllergy(
+  client: MedplumClient,
+  patientId: string,
+  name: string,
+  clinicId: string | undefined,
+  clinicTenant: Awaited<ReturnType<typeof resolveClinicTenant>>
+): Promise<void> {
+  const allergy = await validateAndCreate<AllergyIntolerance>(client, withClinicIdentifier<AllergyIntolerance>({
+    resourceType: 'AllergyIntolerance',
+    patient: { reference: `Patient/${patientId}` },
+    code: { text: name.trim() },
+    clinicalStatus: {
+      coding: [{ system: ALLERGY_CLINICAL_SYSTEM, code: 'active' }],
+    },
+    verificationStatus: {
+      coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification', code: 'confirmed' }],
+    },
+  }, clinicId));
+  await assignResourceToClinicTenant(client, 'AllergyIntolerance', allergy, clinicTenant);
+  await auditPatientAllergy(client, allergy.id, 'CREATE', clinicId, clinicTenant);
+}
+
+async function auditPatientAllergy(
+  client: MedplumClient,
+  allergyId: string | undefined,
+  activity: 'CREATE' | 'UPDATE',
+  clinicId: string | undefined,
+  clinicTenant: Awaited<ReturnType<typeof resolveClinicTenant>>
+): Promise<void> {
+  if (!allergyId) return;
+  try {
+    await createProvenanceForResource(
+      client,
+      'AllergyIntolerance',
+      allergyId,
+      undefined,
+      clinicId,
+      activity,
+      clinicTenant ? [{ reference: clinicTenant.accountReference }] : undefined
+    );
+  } catch (error) {
+    console.warn(`⚠️  Failed to create Provenance for AllergyIntolerance (non-blocking):`, error);
+  }
+}
+
+const allergyName = (allergy: AllergyIntolerance) =>
+  allergy.code?.text || allergy.code?.coding?.[0]?.display || 'Unknown allergy';
+
+/** Records retired by an edit stay in the chart history but are no longer current allergies. */
+function isCurrentAllergy(allergy: AllergyIntolerance): boolean {
+  const clinical = allergy.clinicalStatus?.coding?.[0]?.code;
+  const verification = allergy.verificationStatus?.coding?.[0]?.code;
+  return clinical !== 'inactive' && clinical !== 'resolved' && verification !== 'entered-in-error';
+}
+
 /**
- * Get a patient from Medplum by ID
+ * Apply an edit to the patient's allergy list. Names already recorded are not duplicated, so a
+ * retry after a partial failure is safe. Nothing is removed unless it is listed in `removed`;
+ * removal marks the record inactive instead of deleting it.
  */
+async function updatePatientAllergies(
+  client: MedplumClient,
+  patientId: string,
+  changes: { added: string[]; removed: string[] },
+  clinicId: string | undefined,
+  clinicTenant: Awaited<ReturnType<typeof resolveClinicTenant>>
+): Promise<void> {
+  const current = await searchPatientAllergies(client, patientId, clinicId, clinicTenant, { cache: 'no-cache' });
+  const known = new Set(current.map((allergy) => allergyKey(allergyName(allergy))));
+  for (const name of changes.added) {
+    if (!allergyKey(name) || known.has(allergyKey(name))) continue;
+    await createPatientAllergy(client, patientId, name, clinicId, clinicTenant);
+    known.add(allergyKey(name));
+  }
+  const keep = new Set(changes.added.map(allergyKey));
+  const removed = new Set(changes.removed.map(allergyKey).filter((key) => !keep.has(key)));
+  for (const allergy of current.filter((record) => removed.has(allergyKey(allergyName(record))))) {
+    await client.updateResource<AllergyIntolerance>({
+      ...allergy,
+      clinicalStatus: { coding: [{ system: ALLERGY_CLINICAL_SYSTEM, code: 'inactive' }] },
+    });
+    await auditPatientAllergy(client, allergy.id, 'UPDATE', clinicId, clinicTenant);
+  }
+}
+
+async function searchPatientAllergies(
+  client: MedplumClient,
+  patientId: string,
+  clinicId: string | null | undefined,
+  tenant: Awaited<ReturnType<typeof resolveClinicTenant>>,
+  options?: { cache: 'no-cache' }
+): Promise<AllergyIntolerance[]> {
+  const patient = `Patient/${patientId}`;
+  const allergies = await client.searchResources('AllergyIntolerance', {
+    patient,
+    _count: '200',
+    ...(tenant ? { _compartment: tenant.accountReference }
+      : clinicId ? { identifier: `${CLINIC_IDENTIFIER_SYSTEM}|${clinicId}` } : {}),
+  }, options);
+  return allergies.filter((allergy) => allergy.patient?.reference === patient && isCurrentAllergy(allergy) &&
+    !allergy.identifier?.some((id) => id.system === CLINIC_IDENTIFIER_SYSTEM && clinicId && id.value !== clinicId));
+}
+
 async function loadPatientAllergies(
   client: MedplumClient,
   patientId: string,
   clinicId: string | null | undefined,
   tenantPromise: ReturnType<typeof resolveClinicTenantMemo>,
 ): Promise<string[]> {
-  const patient = `Patient/${patientId}`;
-  const tenant = await tenantPromise;
-  const allergies = await client.searchResources('AllergyIntolerance', {
-    patient,
-    ...(tenant ? { _compartment: tenant.accountReference }
-      : clinicId ? { identifier: `${CLINIC_IDENTIFIER_SYSTEM}|${clinicId}` } : {}),
-  });
-  return allergies
-    .filter((allergy) => allergy.patient?.reference === patient &&
-      !allergy.identifier?.some((id) => id.system === CLINIC_IDENTIFIER_SYSTEM && clinicId && id.value !== clinicId))
-    .map((allergy) => allergy.code?.text || allergy.code?.coding?.[0]?.display || 'Unknown allergy');
+  return (await searchPatientAllergies(client, patientId, clinicId, await tenantPromise)).map(allergyName);
 }
 
+/**
+ * Get a patient from Medplum by ID
+ */
 export async function getPatientFromMedplum(
   patientId: string,
   clinicId?: string | null,
@@ -960,12 +1028,21 @@ export async function getPatientsPageFromMedplum(
   return { patients: rows, total: typeof bundle.total === 'number' ? bundle.total : null, page: pg, pageSize: size };
 }
 
+export type PatientUpdates = Partial<Omit<PatientData, 'emergencyContact' | 'medicalHistory'>> & {
+  /** null clears the contact. */
+  emergencyContact?: PatientData['emergencyContact'] | null;
+  /** Allergies to add. Allergies missing from this list are kept; see `removedAllergies`. */
+  medicalHistory?: { allergies?: string[] };
+  /** Allergies the user deleted. */
+  removedAllergies?: string[];
+};
+
 /**
  * Update a patient in Medplum
  */
 export async function updatePatientInMedplum(
   patientId: string,
-  updates: Partial<PatientData>,
+  updates: PatientUpdates,
   clinicId: string | undefined,
   medplum: MedplumClient
 ): Promise<void> {
@@ -1028,8 +1105,34 @@ export async function updatePatientInMedplum(
     updatedPatient.address = [{ text: updates.address, postalCode: updates.postalCode }];
   }
 
+  if (updates.emergencyContact !== undefined) {
+    const [primary, ...others] = existingPatient.contact ?? [];
+    const contact = updates.emergencyContact;
+    const name = contact?.name?.trim();
+    const relationship = contact?.relationship?.trim();
+    const phone = contact?.phone?.trim();
+    const telecom = [
+      ...(primary?.telecom ?? []).filter((t) => t.system !== 'phone'),
+      ...(phone ? [{ system: 'phone' as const, value: phone }] : []),
+    ];
+    updatedPatient.contact = name || relationship || phone
+      ? [{
+          ...primary,
+          name: name ? { text: name } : undefined,
+          relationship: relationship ? [{ text: relationship }] : undefined,
+          telecom: telecom.length ? telecom : undefined,
+        }, ...others]
+      : others.length ? others : undefined;
+  }
+
   await client.updateResource(updatedPatient);
   await assignPatientToClinicTenant(client, updatedPatient, clinicTenant);
+
+  const added = updates.medicalHistory?.allergies ?? [];
+  const removed = updates.removedAllergies ?? [];
+  if (added.length || removed.length) {
+    await updatePatientAllergies(client, patientId, { added, removed }, clinicId, clinicTenant);
+  }
   console.log(`✅ Updated FHIR Patient: ${patientId}`);
 }
 

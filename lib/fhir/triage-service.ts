@@ -1,3 +1,4 @@
+import { addDays, mytDayStart } from '@/lib/analytics/range';
 import { TriageData, VitalSigns, QueueStatus } from '../types';
 import { assertPatientInClinic, hasOnlyClinicIdentifiers } from './write-containment';
 import { MedplumClient } from '@medplum/core';
@@ -404,8 +405,7 @@ export async function saveTriageEncounter(
   // Only reuse an encounter that belongs to today's visit. Historical encounters
   // (from previous days) must not be reused — their period.start falls outside
   // getTriageQueueForToday's date filter and the patient would never appear in queue.
-  const todayMidnight = new Date();
-  todayMidnight.setHours(0, 0, 0, 0);
+  const todayMidnight = mytDayStart(new Date());
   const existingStartedToday = existing?.queueAddedAt
     ? new Date(existing.queueAddedAt) >= todayMidnight
     : false;
@@ -736,7 +736,7 @@ export async function completeQueueVisit(
   if (!visitId && consultation.period?.start) {
     // Legacy consultations have no parent. Never close a visit that began after they were signed.
     const signedAt = Date.parse(consultation.period.start);
-    const dayStart = new Date(signedAt).setHours(0, 0, 0, 0);
+    const dayStart = mytDayStart(new Date(signedAt)).getTime();
     const visits = await client.searchResources('Encounter', {
       subject: `Patient/${patientId}`,
       identifier: `clinic|${clinicId}`,
@@ -820,10 +820,9 @@ export async function getTriageQueueForToday(
   clinicId?: string
 ): Promise<SavedPatient[]> {
   const client = medplum;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
+  // Clinic calendar day (MYT): the server runs in UTC, where "today" starts at 08:00 MYT.
+  const start = mytDayStart(new Date());
+  const end = addDays(start, 1);
 
   const startIso = start.toISOString();
   const endIso = end.toISOString();
