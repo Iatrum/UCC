@@ -4,6 +4,7 @@
  * Stores point-of-care test orders/results as FHIR ServiceRequest / DiagnosticReport resources in Medplum.
  */
 
+import { mytDayStart } from '@/lib/analytics/range';
 import { Buffer } from 'buffer';
 import type { MedplumClient } from '@medplum/core';
 import type { DiagnosticReport, ServiceRequest } from '@medplum/fhirtypes';
@@ -172,9 +173,7 @@ export async function getPOCTTestsByStatus(medplum: MedplumClient, status: POCTT
 }
 
 export async function getTodaysPOCTTests(medplum: MedplumClient): Promise<POCTTest[]> {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const start = today.toISOString().split('T')[0];
+  const start = mytDayStart(new Date()).toISOString();
 
   try {
     const requests = await medplum.searchResources('ServiceRequest', {

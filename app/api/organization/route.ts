@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireClinicAuth } from '@/lib/server/medplum-auth';
+import { isPlatformAdmin, requireClinicAuth, requirePlatformAdmin } from '@/lib/server/medplum-auth';
 import { handleRouteError } from '@/lib/server/route-helpers';
 import {
   getParentOrganizationFromMedplum,
@@ -8,12 +8,12 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    await requireClinicAuth(request);
-    const org = await getParentOrganizationFromMedplum();
+    const { medplum } = await requireClinicAuth(request);
+    const [org, canEdit] = await Promise.all([getParentOrganizationFromMedplum(), isPlatformAdmin(medplum)]);
     return NextResponse.json({
       success: true,
       organization: org
-        ? { name: org.name, phone: org.phone ?? null, address: org.address ?? null, logoUrl: org.logoUrl ?? null }
+        ? { name: org.name, phone: org.phone ?? null, address: org.address ?? null, logoUrl: org.logoUrl ?? null, canEdit }
         : null,
     });
   } catch (error) {
@@ -21,9 +21,10 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** The parent organisation is shared by every clinic, so only a platform admin may change it. */
 export async function PUT(request: NextRequest) {
   try {
-    await requireClinicAuth(request);
+    await requirePlatformAdmin(request);
     const { name, phone, address, logoUrl } = await request.json();
     if (!name) {
       return NextResponse.json({ error: 'name is required' }, { status: 400 });

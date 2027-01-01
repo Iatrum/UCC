@@ -53,6 +53,7 @@ export default function SettingsPage() {
   const [orgName, setOrgName] = useState("");
   const [orgAddress, setOrgAddress] = useState("");
   const [orgPhone, setOrgPhone] = useState("");
+  const [canEditOrg, setCanEditOrg] = useState(false);
 
   React.useEffect(() => {
     (async () => {
@@ -62,6 +63,7 @@ export default function SettingsPage() {
         if (data?.name) setOrgName(String(data.name));
         if (data?.address) setOrgAddress(String(data.address));
         if (data?.phone) setOrgPhone(String(data.phone));
+        setCanEditOrg(data?.canEdit === true);
       } catch {
         // Organization settings are optional during initial clinic setup.
       }
@@ -138,18 +140,18 @@ export default function SettingsPage() {
             <div className="grid gap-2">
               <div className="space-y-1.5">
                 <Label htmlFor="org-name">Clinic name</Label>
-                <Input id="org-name" value={orgName} onChange={(e) => setOrgName(e.target.value)} />
+                <Input id="org-name" value={orgName} onChange={(e) => setOrgName(e.target.value)} disabled={!canEditOrg} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="org-phone">Phone</Label>
-                <Input id="org-phone" value={orgPhone} onChange={(e) => setOrgPhone(e.target.value)} />
+                <Input id="org-phone" value={orgPhone} onChange={(e) => setOrgPhone(e.target.value)} disabled={!canEditOrg} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="org-address">Address</Label>
-                <Input id="org-address" value={orgAddress} onChange={(e) => setOrgAddress(e.target.value)} />
+                <Input id="org-address" value={orgAddress} onChange={(e) => setOrgAddress(e.target.value)} disabled={!canEditOrg} />
               </div>
             </div>
-            <Button
+            {canEditOrg ? <Button
               type="button"
               className="w-full"
               onClick={async () => {
@@ -167,7 +169,9 @@ export default function SettingsPage() {
               }}
             >
               Save Registration Details
-            </Button>
+            </Button> : (
+              <p className="text-sm text-muted-foreground">These details are shared by every clinic. Ask a platform admin to change them.</p>
+            )}
           </CardContent>
         </Card>
 
@@ -199,13 +203,15 @@ export default function SettingsPage() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={logoUrl} alt="Logo" className="h-full w-full object-contain" />
                 </div>
-                <Button asChild variant="outline" disabled={isUploading}>
+                {canEditOrg ? <Button asChild variant="outline" disabled={isUploading}>
                   <label>
                     Change Logo
                     <input type="file" accept="image/*" className="hidden" onChange={handleLogoChange} />
                   </label>
-                </Button>
+                </Button> : null}
               </div>
+            ) : !canEditOrg ? (
+              <p className="text-sm text-muted-foreground">No logo yet. Ask a platform admin to add one.</p>
             ) : (
               <div className="space-y-3">
                 <Button asChild disabled={isUploading}>

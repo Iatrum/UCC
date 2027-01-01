@@ -225,6 +225,32 @@ async function validateAndCreate(medplum: MedplumClient, resource: any) {
 }
 
 /**
+ * Swap a visit's recorded orders for new ones without ever leaving the visit with neither.
+ * If any create fails, the ones already created are removed and the old orders stay untouched.
+ * If deleting an old order fails, the error surfaces and the next save clears the leftovers.
+ */
+async function replaceResources(
+  medplum: MedplumClient,
+  previous: { resourceType: string; id?: string }[],
+  replacements: any[]
+): Promise<any[]> {
+  const created: any[] = [];
+  try {
+    for (const resource of replacements) created.push(await validateAndCreate(medplum, resource));
+  } catch (error) {
+    const undone = await Promise.allSettled(
+      created.map((resource) => medplum.deleteResource(resource.resourceType, resource.id))
+    );
+    if (undone.some((result) => result.status === 'rejected')) {
+      console.error('[consultations] Could not undo every new order after a failed update');
+    }
+    throw error;
+  }
+  await Promise.all(previous.map((resource) => medplum.deleteResource(resource.resourceType as any, resource.id!)));
+  return created;
+}
+
+/**
  * Find or create a FHIR Patient by Firebase patient ID
  */
 async function getOrCreatePatient(
@@ -991,8 +1017,8 @@ export async function getClinicConsultationsFromMedplum(
  *  - Chief Complaint / Clinical Notes / Progress Note Observations are found
  *    and updated in-place via updateResource.
  *  - Diagnosis Condition: existing one updated in-place.
- *  - Procedures / MedicationRequests: old resources deleted, new ones created
- *    (simplest approach for small clinic; keeps things clean).
+ *  - Procedures / MedicationRequests: new ones created first, then the old ones
+ *    deleted, so a failure part-way never loses the recorded orders.
  */
 export async function updateConsultationInMedplum(
   encounterId: string,
@@ -1023,8 +1049,8 @@ export async function updateConsultationInMedplum(
   const [conditions, observations, procedures, medications] = await Promise.all([
     client.searchResources('Condition', { encounter: encounterRef }),
     client.searchResources('Observation', { encounter: encounterRef }),
-    client.searchResources('Procedure', { encounter: encounterRef }),
-    client.searchResources('MedicationRequest', { encounter: encounterRef }),
+    client.searchResources('Procedure', { encounter: encounterRef, _count: '1000' }, { cache: 'no-cache' }),
+    client.searchResources('MedicationRequest', { encounter: encounterRef, _count: '1000' }, { cache: 'no-cache' }),
   ]);
 
   let clinicTenant: Awaited<ReturnType<typeof resolveClinicTenant>> = null;
@@ -1143,9 +1169,9 @@ export async function updateConsultationInMedplum(
     }
   }
 
-  // 6. Replace Procedures (delete old, create new)
+  // 6. Replace Procedures (create new, then delete old)
   if (updates.procedures !== undefined) {
-    await Promise.all(procedures.map((p) => client.deleteResource('Procedure', p.id!)));
+    const replacements: any[] = [];
     for (const proc of updates.procedures as any[]) {
       const codeable = proc.codingCode || proc.codingDisplay || proc.codingSystem
         ? {
@@ -1162,7 +1188,7 @@ export async function updateConsultationInMedplum(
           }
         : { text: proc.name };
 
-      const createdProc = await validateAndCreate(client, withClinicIdentifiers({
+      replacements.push(withClinicIdentifiers({
         resourceType: 'Procedure',
         meta: (isTimeChitProcedure(proc) || isSignedDocumentNote(proc.notes)) && clinicTenant ? { accounts: [{ reference: clinicTenant.accountReference }] } : undefined,
         status: orderProcedureStatus(proc),
@@ -1174,13 +1200,16 @@ export async function updateConsultationInMedplum(
         extension: orderExtensions(proc),
         performedDateTime: now,
       }, clinicId));
-      await auditSignedDocument(client, createdProc, proc, updates.practitionerId, updates.organizationId || clinicId, 'UPDATE', clinicTenant);
+    }
+    const created = await replaceResources(client, procedures, replacements);
+    for (const [index, proc] of (updates.procedures as any[]).entries()) {
+      await auditSignedDocument(client, created[index], proc, updates.practitionerId, updates.organizationId || clinicId, 'UPDATE', clinicTenant);
     }
   }
 
-  // 7. Replace MedicationRequests (delete old, create new)
+  // 7. Replace MedicationRequests (create new, then delete old)
   if (updates.prescriptions !== undefined) {
-    await Promise.all(medications.map((m) => client.deleteResource('MedicationRequest', m.id!)));
+    const replacements: any[] = [];
     for (const rx of updates.prescriptions as any[]) {
       const medicationCode = findMedicationByName(rx.medication.name);
       const medicationCodeableConcept: any = {
@@ -1193,7 +1222,7 @@ export async function updateConsultationInMedplum(
           display: medicationCode.rxnorm.display,
         }];
       }
-      await validateAndCreate(client, withClinicIdentifiers({
+      replacements.push(withClinicIdentifiers({
         resourceType: 'MedicationRequest',
         status: 'active',
         intent: 'order',
@@ -1207,6 +1236,7 @@ export async function updateConsultationInMedplum(
         authoredOn: now,
       }, clinicId));
     }
+    await replaceResources(client, medications, replacements);
   }
 }
 

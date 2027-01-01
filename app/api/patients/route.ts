@@ -135,6 +135,11 @@ export async function PATCH(request: NextRequest) {
     if (!patientId) {
       return NextResponse.json({ error: 'Missing patientId' }, { status: 400 });
     }
+    for (const names of [updates.medicalHistory?.allergies, updates.removedAllergies]) {
+      if (names !== undefined && !(Array.isArray(names) && names.every((name) => typeof name === 'string'))) {
+        return NextResponse.json({ error: 'Allergies must be a list of names' }, { status: 400 });
+      }
+    }
 
     await updatePatientInMedplum(patientId, updates, clinicId, medplum);
 

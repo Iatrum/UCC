@@ -2,6 +2,7 @@
  * Appointment Service - Medplum FHIR as Source of Truth
  */
 
+import { mytDayStart } from '@/lib/analytics/range';
 import { MedplumClient, OperationOutcomeError, getStatus, isGone } from '@medplum/core';
 import type { Appointment as FHIRAppointment } from '@medplum/fhirtypes';
 import {
@@ -184,8 +185,7 @@ export async function getPatientAppointmentsFromMedplum(
  */
 export async function getUpcomingAppointments(medplum: MedplumClient, limit = 50): Promise<SavedAppointment[]> {
   try {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const startOfToday = mytDayStart(new Date());
     const appointments = await medplum.searchResources('Appointment', {
       date: `ge${startOfToday.toISOString()}`,
       _sort: 'date',
@@ -233,8 +233,7 @@ export async function getUpcomingAppointmentsForClinic(
   const clinicTenant = await resolveClinicTenantMemo(medplum, clinicId);
   if (!clinicTenant) return [];
 
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  const startOfToday = mytDayStart(new Date());
   const appointments = await medplum.searchResources('Appointment', {
     date: `ge${startOfToday.toISOString()}`,
     _sort: 'date',

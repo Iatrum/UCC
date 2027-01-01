@@ -5,6 +5,8 @@ export interface OrganizationDetails {
   name?: string | null;
   address?: string | null;
   phone?: string | null;
+  /** Only platform admins may change the shared organisation. */
+  canEdit?: boolean;
 }
 
 export async function fetchOrganizationDetails(): Promise<OrganizationDetails | null> {

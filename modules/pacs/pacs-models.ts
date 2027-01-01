@@ -4,6 +4,7 @@
  * Stores imaging orders and reports as FHIR ServiceRequest / DiagnosticReport resources in Medplum.
  */
 
+import { mytDayStart } from '@/lib/analytics/range';
 import { Buffer } from 'buffer';
 import type { MedplumClient } from '@medplum/core';
 import type { DiagnosticReport, ServiceRequest } from '@medplum/fhirtypes';
@@ -185,9 +186,7 @@ export async function getImagingStudiesByStatus(medplum: MedplumClient, status: 
 }
 
 export async function getTodaysImagingStudies(medplum: MedplumClient): Promise<ImagingStudy[]> {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const start = today.toISOString().split('T')[0];
+  const start = mytDayStart(new Date()).toISOString();
 
   try {
     const requests = await medplum.searchResources('ServiceRequest', {
